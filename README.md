@@ -35,6 +35,10 @@ You need Windows 10 or 11, a Mac with Apple silicon and macOS 15 or newer, and T
 
 Now push the pointer down past the bottom of the PC's main screen. Push it up past the top of the Mac to go back. Ctrl+Alt+M (⌃⌥M) brings it home from anywhere.
 
+**Controls:** right-click the tray icon on the PC, or click the drop in the Mac's menu bar, to pause sharing and choose where sound plays. Ctrl+Alt+B (⌃⌥B) opens the same controls at the pointer, handy when the notch leaves no room for the drop.
+
+<img src="docs/panel.png" alt="The Mac control panel: sharing on or off, and where sound plays" width="290">
+
 macOS asks for one more permission the first time you play the Mac's sound on the PC.
 
 ## Build it

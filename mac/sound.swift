@@ -171,7 +171,7 @@ final class Sound: NSObject, NSMenuDelegate {
   // ---- menu bar
   func choose(_ key: UInt32, _ v: Int) { cmdSeq &+= 1; cmd = key << 8 | UInt32(v); chosenAt = now(); control(); icon() }
   @objc func toggle() { enabled.toggle(); choose(1, enabled ? 1 : 0) }
-  @objc func pick(_ i: NSMenuItem) { mode = i.tag; choose(2, mode); if mode == 1 || mode == 3 { work.async { self.permission(ask: true) } } }
+  @objc func pick(_ i: NSMenuItem) { pick(mode: i.tag) }
   @objc func allow() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
   @objc func toggleRed() { UserDefaults.standard.set(!red, forKey: "red"); if let s = NSScreen.screens.first { edge.cross(true, s.frame.width * 0.7) } }
   @objc func address() {
@@ -201,14 +201,25 @@ final class Sound: NSObject, NSMenuDelegate {
     m.addItem(withTitle: "PC address…", action: #selector(address), keyEquivalent: "").target = self
     if allowed != 0 && (mode == 1 || mode == 3) { m.addItem(.separator()); let a = m.addItem(withTitle: "Allow sound recording for Bloodline…", action: #selector(allow), keyEquivalent: ""); a.target = self }
   }
-  func start() {
-    var big: Int32 = 1 << 18; setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &big, 4)
+  /// The control panel at the pointer, for when the menu bar has no room for the icon.
+  func popUp() { DispatchQueue.main.async { controls.toggle() } }
+  var status: String { pcIP == 0 ? "Set the PC's address" : !online ? "PC not reachable" : enabled ? "Connected to the PC" : "Paused" }
+  func pick(mode m: Int) { mode = m; choose(2, m); if m == 1 || m == 3 { work.async { self.permission(ask: true) } } }
+  func showIcon() {
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); item.autosaveName = "Bloodline"
     let m = NSMenu(); m.autoenablesItems = false; m.delegate = self; item.menu = m; icon()
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.icon() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {      // a crowded menu bar hides icons without a word
+      let w = self.item.button?.window
+      print("menu bar icon at \(Int(w?.frame.minX ?? -1)), \(w?.occlusionState.contains(.visible) == true ? "visible" : "hidden")")
+    }
+  }
+  func start() {
+    var big: Int32 = 1 << 18; setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &big, 4)
     let t = Thread { self.receive() }; t.qualityOfService = .userInteractive; t.start()
     work.async { self.permission(ask: false) }
     let w = Thread { while true { usleep(100_000); self.work.sync { self.tick() } } }; w.start()
-    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.icon() }
+    DispatchQueue.main.async { self.showIcon() }       // once the app has finished launching, or it never appears
   }
 }
 let sound = Sound()

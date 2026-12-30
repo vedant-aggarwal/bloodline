@@ -130,7 +130,11 @@ final class Guest {
         else if mask != 0 { post(.otherMouseDragged, mask.trailingZeroBitCount, dx, dy) } else { post(.mouseMoved, 0, dx, dy) }
       }
       for m in list(e.buttons, e.button_count, as: UInt16.self) { press(m) }
-      for k in list(e.keys, e.key_count, as: UInt16.self) { bl_key_to_mac(&keys, k, macOrder, &out); type() }
+      for k in list(e.keys, e.key_count, as: UInt16.self) {
+        let held = list(keys.held, 16, as: UInt32.self)            // Ctrl+Alt+B on the PC keyboard: scancodes 1D, 38, 30
+        if k == 0x8030 && (held[0] | held[8]) >> 29 & 1 != 0 && (held[1] | held[9]) >> 24 & 1 != 0 { letGo(); sound.popUp(); continue }
+        bl_key_to_mac(&keys, k, macOrder, &out); type()
+      }
       if e.dv != 0 || e.dh != 0 {
         let s = Double(e.scroll) * (e.flags & 2 != 0 ? -1 : 1); rest.0 += Double(e.dv) * s; rest.1 -= Double(e.dh) * s
         let v = Int32(rest.0), h = Int32(rest.1); rest.0 -= Double(v); rest.1 -= Double(h)
@@ -194,6 +198,7 @@ final class Host {
   func take(_ type: CGEventType, _ e: CGEvent) -> Bool {
     let code = Int(e.getIntegerValueField(.keyboardEventKeycode)), dx = e.getIntegerValueField(.mouseEventDeltaX), dy = e.getIntegerValueField(.mouseEventDeltaY)
     if !on {
+      if type == .keyDown && code == 11 && e.flags.contains([.maskControl, .maskAlternate]) { sound.popUp(); return true }
       if type == .keyDown { macDown.insert(code) } else if type == .keyUp { macDown.remove(code) }
       guard type == .mouseMoved, allowed, !pcIsHere, now() - pcAt < 2.5 else { return false }
       let r = CGDisplayBounds(CGMainDisplayID()), p = e.location; var n: UInt32 = 0
@@ -217,6 +222,11 @@ final class Host {
     case .keyDown, .keyUp:
       let down = type == .keyDown
       if down && code == 46 && e.flags.contains([.maskControl, .maskAlternate]) { end(nil); return true }
+      if down && code == 11 && e.flags.contains([.maskControl, .maskAlternate]) {     // open the PC's menu
+        bl_mods_to_pc(&keys, 0, macOrder, &codes); sendCodes()
+        for c in [0x801D, 0x8038, 0x8030, 0x30, 0x38, 0x1D] as [UInt16] { bl_send_key(&out, c); send() }
+        return true
+      }
       if !keysToo || (!down && macDown.remove(code) != nil) { return false }
       bl_key_to_pc(&keys, UInt16(code), down, macOrder, &codes); sendCodes(); return true
     case .flagsChanged:

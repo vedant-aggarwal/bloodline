@@ -286,7 +286,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
   // The pointer stays where it is, only hidden. Moving it here makes the next movement look like a huge jump.
   case WM_ENTER: if (active && show_cursor) show_cursor(FALSE); return 0;
-  case WM_HOTKEY: w = 2;  // and leave
+  case WM_HOTKEY: if (w == 2) { menu(h); return 0; }
+    w = 2;  // and leave
   case WM_LEAVE:
     if (!active) return 0;
     if (w) leave_x = out.entry_x;
@@ -342,6 +343,7 @@ int WINAPI WinMain(HINSTANCE h, HINSTANCE prev, LPSTR cmd, int show) {
   swell_start(); sound_start();
   mouse_hook = SetWindowsHookExA(WH_MOUSE_LL, on_mouse, h, 0); key_hook = SetWindowsHookExA(WH_KEYBOARD_LL, on_key, h, 0);
   if (!RegisterHotKey(win, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M')) say("Ctrl+Alt+M is taken by another app; it still works while on the Mac");
+  if (!RegisterHotKey(win, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B')) say("Ctrl+Alt+B is taken by another app; use the tray icon");
   SetTimer(win, 1, 500, 0);
   CreateThread(0, 0, receiver, 0, 0, 0); SetThreadPriority(CreateThread(0, 0, sender, 0, 0, 0), THREAD_PRIORITY_HIGHEST);
   say("started%s, hooks %s", test_mode ? " (test)" : "", mouse_hook && key_hook ? "ok" : "FAILED");

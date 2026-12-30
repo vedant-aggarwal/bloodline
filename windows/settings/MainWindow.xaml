@@ -32,6 +32,6 @@
     <TextBlock Style="{StaticResource H}" Text="Keyboard"/>
     <RadioButton x:Name="WinMods" GroupName="m" Content="Windows habits: Ctrl is ⌘, Alt is ⌥, Win is ⌃"/>
     <RadioButton x:Name="MacMods" GroupName="m" Content="Mac key order: Ctrl is ⌃, Win is ⌥, Alt is ⌘"/>
-    <TextBlock Margin="0,18,0,0" Opacity="0.7" TextWrapping="Wrap" Text="Ctrl+Alt+M (⌃⌥M on the Mac) brings the mouse and keyboard back at any time."/>
+    <TextBlock Margin="0,18,0,0" Opacity="0.7" TextWrapping="Wrap" Text="Ctrl+Alt+M (⌃⌥M on the Mac) brings the mouse and keyboard back at any time. Ctrl+Alt+B (⌃⌥B) opens the menu at the pointer."/>
   </StackPanel>
 </Window>
