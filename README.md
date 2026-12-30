@@ -29,7 +29,7 @@ Your keystrokes travel between the two machines, so read this part.
 
 You need Windows 10 or 11, a Mac with Apple silicon and macOS 15 or newer, and Tailscale on both.
 
-1. **PC:** put `Bloodline.exe` in a folder of its own and start it. Right-click the tray icon, pick Settings, and fill in the Mac's Tailscale address.
+1. **PC:** put `Bloodline.exe` in a folder of its own and start it. Right-click the tray icon, pick Settings, and fill in the Mac's Tailscale address. If Windows says `VCRUNTIME140.dll` is missing, install Microsoft's [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 2. **Mac:** build it (below), then run `mac/install.sh`. Allow Bloodline under System Settings, Privacy & Security, Accessibility.
 3. **Mac:** click the drop in the menu bar, pick "PC address…", and fill in the PC's Tailscale address.
 
