@@ -1,0 +1,203 @@
+/// Input over UDP. Every packet carries running totals and the last few clicks and keys, so the
+/// next packet heals a lost one. Nothing is ever resent on request.
+namespace core
+
+pub const INPUT_BYTES: u64 = 112
+pub const ACK_BYTES: u64 = 28
+
+@repr(C)
+pub struct Sender {
+    pub session: u32, pub seq: u32, pub active: u32, pub entry_x: f32
+    pub x: i32, pub y: i32, pub v: i32, pub h: i32
+    pub button_seq: u32, pub key_seq: u32
+    pub buttons: [u16; 8], pub keys: [u16; 16]
+    pub speed: f32, pub scroll: f32, pub push: f32, pub flags: u32
+}
+
+/// The pointer is crossing: a new session, all totals from zero.
+@export("bl_send_begin")
+pub fn send_begin(mut s: Sender, entry_x: f32) {
+    s.session = bump(s.session)
+    s.seq = 0
+    s.active = 1
+    s.entry_x = entry_x
+    s.x = 0
+    s.y = 0
+    s.v = 0
+    s.h = 0
+    s.button_seq = 0
+    s.key_seq = 0
+    s.buttons = [0; 8]
+    s.keys = [0; 16]
+}
+
+@export("bl_send_move")
+pub fn send_move(mut s: Sender, dx: i32, dy: i32) {
+    s.x = add32(s.x, dx)
+    s.y = add32(s.y, dy)
+}
+
+@export("bl_send_wheel")
+pub fn send_wheel(mut s: Sender, v: i32, h: i32) {
+    s.v = add32(s.v, v)
+    s.h = add32(s.h, h)
+}
+
+@export("bl_send_button")
+pub fn send_button(mut s: Sender, bit: u16, down: bool) {
+    let now = if down { s.buttons[0] | bit } else { s.buttons[0] & (bit ^ 0xFFFF) }
+    std.slice.copy_within(mut s.buttons, 1, 0, 7)
+    s.buttons[0] = now
+    s.button_seq = bump(s.button_seq)
+}
+
+@export("bl_send_key")
+pub fn send_key(mut s: Sender, code: u16) {
+    std.slice.copy_within(mut s.keys, 1, 0, 15)
+    s.keys[0] = code
+    s.key_seq = bump(s.key_seq)
+}
+
+/// Writes the next packet. Returns its length, or 0 if `out` is too short.
+@export("bl_send_packet")
+pub fn send_packet(mut s: Sender, magic: u32, t: u32, mut out: [u8]) -> u64 {
+    if out.len() < INPUT_BYTES { return 0 }
+    s.seq = bump(s.seq)
+    put32(mut out, 0, magic)
+    put32(mut out, 4, s.session)
+    put32(mut out, 8, s.seq)
+    put32(mut out, 12, s.active)
+    put32(mut out, 16, s.entry_x.to_bits())
+    put32(mut out, 20, s.x.to_u32())
+    put32(mut out, 24, s.y.to_u32())
+    put32(mut out, 28, s.v.to_u32())
+    put32(mut out, 32, s.h.to_u32())
+    put32(mut out, 36, s.button_seq)
+    for i in 0..8u64 { put16(mut out, 40 + i * 2, s.buttons[i]) }
+    put32(mut out, 56, t)
+    put32(mut out, 60, s.key_seq)
+    for i in 0..16u64 { put16(mut out, 64 + i * 2, s.keys[i]) }
+    put32(mut out, 96, s.speed.to_bits())
+    put32(mut out, 100, s.scroll.to_bits())
+    put32(mut out, 104, s.push.to_bits())
+    put32(mut out, 108, s.flags)
+    INPUT_BYTES
+}
+
+@repr(C) @derive(Copy)
+pub struct Receiver {
+    pub seen_ms: i64
+    pub session: u32, pub seq: u32, pub button_seq: u32, pub key_seq: u32
+    pub x: i32, pub y: i32, pub v: i32, pub h: i32
+    pub on: u32, pub started: u32
+}
+
+/// What one packet asks for. Buttons and keys are oldest first.
+@repr(C)
+pub struct Input {
+    pub fresh: u32, pub active: u32, pub entry_x: f32
+    pub dx: i32, pub dy: i32, pub dv: i32, pub dh: i32
+    pub button_count: u32, pub key_count: u32
+    pub buttons: [u16; 8], pub keys: [u16; 16]
+    pub session: u32, pub seq: u32, pub t: u32
+    pub speed: f32, pub scroll: f32, pub push: f32, pub flags: u32
+}
+
+/// Reads one packet. False means ignore it: not ours, older than what we have, or a stale session.
+@export("bl_receive")
+pub fn receive(mut r: Receiver, b: [u8], magic: u32, now_ms: i64, mut e: Input) -> bool {
+    if b.len() != INPUT_BYTES || get32(b, 0) != magic { return false }
+    let session = get32(b, 4)
+    let seq = get32(b, 8)
+    let recent = r.started != 0 && now_ms - r.seen_ms < 3000
+    let same = r.started != 0 && session == r.session
+    if recent && !same && ahead(session, r.session) <= 0 { return false }
+    if recent && same && ahead(seq, r.seq) <= 0 { return false }
+    if !same {
+        r.x = 0
+        r.y = 0
+        r.v = 0
+        r.h = 0
+        r.button_seq = 0
+        r.key_seq = 0
+    }
+    let active = get32(b, 12) != 0
+    e.fresh = if active && (!same || r.on == 0) { 1 } else { 0 }
+    e.active = if active { 1 } else { 0 }
+    e.entry_x = std.f32.from_bits(get32(b, 16))
+    e.session = session
+    e.seq = seq
+    e.t = get32(b, 56)
+    e.speed = std.f32.from_bits(get32(b, 96))
+    e.scroll = std.f32.from_bits(get32(b, 100))
+    e.push = std.f32.from_bits(get32(b, 104))
+    e.flags = get32(b, 108)
+    e.dx = 0
+    e.dy = 0
+    e.dv = 0
+    e.dh = 0
+    e.button_count = 0
+    e.key_count = 0
+    if active {
+        let x = get32(b, 20).to_i32()
+        let y = get32(b, 24).to_i32()
+        let v = get32(b, 28).to_i32()
+        let h = get32(b, 32).to_i32()
+        e.dx = sub32(x, r.x)
+        e.dy = sub32(y, r.y)
+        e.dv = sub32(v, r.v)
+        e.dh = sub32(h, r.h)
+        r.x = x
+        r.y = y
+        r.v = v
+        r.h = h
+        let clicks = get32(b, 36)
+        let n = missed(clicks, r.button_seq, 8)
+        for i in 0..n { e.buttons[i] = get16(b, 40 + (n - 1 - i) * 2) }
+        e.button_count = n.to_u32()
+        r.button_seq = clicks
+        let strokes = get32(b, 60)
+        let m = missed(strokes, r.key_seq, 16)
+        for i in 0..m { e.keys[i] = get16(b, 64 + (m - 1 - i) * 2) }
+        e.key_count = m.to_u32()
+        r.key_seq = strokes
+    }
+    r.on = e.active
+    r.session = session
+    r.seq = seq
+    r.seen_ms = now_ms
+    r.started = 1
+    true
+}
+
+/// How many entries of a newest-first list are new, at most `most`.
+priv fn missed(now: u32, before: u32, most: u64) -> u64 {
+    let d = ahead(now, before)
+    if d <= 0 { 0 } else { std.num.min(d.to_u64(), most) }
+}
+
+@repr(C) @derive(Copy)
+pub struct Ack { pub session: u32, pub seq: u32, pub t: u32, pub ready: u32, pub leave: u32, pub leave_x: f32 }
+
+@export("bl_ack_write")
+pub fn ack_write(a: Ack, magic: u32, mut out: [u8]) -> u64 {
+    if out.len() < ACK_BYTES { return 0 }
+    put32(mut out, 0, magic)
+    put32(mut out, 4, a.session)
+    put32(mut out, 8, a.seq)
+    put32(mut out, 12, a.t)
+    put32(mut out, 16, a.ready)
+    put32(mut out, 20, a.leave)
+    put32(mut out, 24, a.leave_x.to_bits())
+    ACK_BYTES
+}
+
+@export("bl_ack_read")
+pub fn ack_read(b: [u8], magic: u32, mut a: Ack) -> bool {
+    if b.len() != ACK_BYTES || get32(b, 0) != magic { return false }
+    a = Ack {
+        session: get32(b, 4), seq: get32(b, 8), t: get32(b, 12)
+        ready: get32(b, 16), leave: get32(b, 20), leave_x: std.f32.from_bits(get32(b, 24))
+    }
+    true
+}

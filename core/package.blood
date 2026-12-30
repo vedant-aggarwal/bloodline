@@ -1,0 +1,5 @@
+Package {
+    name: "core"
+    toolchain: "0.0.28"
+    ffi: Ffi { symbols: ["bl_*"] }
+}

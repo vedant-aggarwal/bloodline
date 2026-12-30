@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><Nullable>disable</Nullable>
+    <ApplicationIcon>..\bloodline.ico</ApplicationIcon><NoWarn>WPF0001</NoWarn><SatelliteResourceLanguages>en</SatelliteResourceLanguages><DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

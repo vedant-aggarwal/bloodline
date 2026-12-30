@@ -1,0 +1,65 @@
+/// Screen edges: when a push crosses to the other machine, and where the pointer may go.
+namespace core
+
+@repr(C) @derive(Copy)
+pub struct Push { pub over: f64, pub at_ms: i64 }
+
+/// How far the pointer has been pushed past an edge, 0 to 1. At 1 it crosses.
+@export("bl_push")
+pub fn push(mut p: Push, beyond: f64, now_ms: i64, need: f64) -> f64 {
+    if now_ms - p.at_ms > 300 { p.over = 0.0 }
+    p.at_ms = now_ms
+    p.over += beyond
+    if need <= 0.0 { 1.0 } else { clamp01(p.over / need) }
+}
+
+/// `right` and `bottom` are just outside the screen. `scale` turns movement into this screen's units.
+@repr(C) @derive(Copy)
+pub struct Screen { pub left: f64, pub top: f64, pub right: f64, pub bottom: f64, pub scale: f64, pub main: u64 }
+
+@repr(C) @derive(Copy)
+pub struct Pointer { pub x: f64, pub y: f64, pub push: Push, pub leave: u32, pub leave_x: f32 }
+
+@repr(C) @derive(Copy)
+pub struct Rules { pub speed: f64, pub need: f64, pub exit_bottom: u32, pub can_leave: u32 }
+
+priv fn screen_at(s: [Screen], x: f64, y: f64) -> Option<u64> {
+    for i in 0..s.len() {
+        if x >= s[i].left && x < s[i].right && y >= s[i].top && y < s[i].bottom { return .Some(i) }
+    }
+    .None
+}
+
+/// Moves the pointer across the screens. Returns the push on the way out, 0 if there is none.
+/// `leave` is set once the push goes through, and `leave_x` says where along the edge.
+@export("bl_pointer_move")
+pub fn pointer_move(mut p: Pointer, s: [Screen], dx: f64, dy: f64, r: Rules, now_ms: i64) -> f64 {
+    if s.len() == 0 { return 0.0 }
+    let at = screen_at(s, p.x, p.y) ?? main_screen(s)
+    let here = s[at]
+    let nx = p.x + dx * here.scale * r.speed
+    let ny = p.y + dy * here.scale * r.speed
+    let pushed = 0.0
+    if screen_at(s, nx, ny).is_none() {
+        let beyond = if r.exit_bottom != 0 { ny - (here.bottom - 1.0) } else { here.top - ny }
+        if here.main != 0 && beyond > 0.0 && r.can_leave != 0 {
+            pushed = push(mut p.push, beyond, now_ms, r.need)
+            if pushed >= 1.0 && p.leave == 0 {
+                p.leave = 1
+                p.leave_x = clamp01((nx - here.left) / (here.right - here.left)).to_f32()
+            }
+        }
+        nx = std.f64.max(here.left, std.f64.min(nx, here.right - 1.0))
+        ny = std.f64.max(here.top, std.f64.min(ny, here.bottom - 1.0))
+    }
+    let gap = if r.exit_bottom != 0 { here.bottom - 1.0 - ny } else { ny - here.top }
+    if gap > 1.0 { p.push.over = 0.0 }
+    p.x = nx
+    p.y = ny
+    pushed
+}
+
+priv fn main_screen(s: [Screen]) -> u64 {
+    for i in 0..s.len() { if s[i].main != 0 { return i } }
+    0
+}

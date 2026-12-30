@@ -1,0 +1,37 @@
+<Window x:Class="Bloodline.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Bloodline" Width="460" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <Style x:Key="H" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,18,0,6"/></Style>
+    <Style x:Key="Row" TargetType="DockPanel"><Setter Property="Margin" Value="0,5"/><Setter Property="LastChildFill" Value="True"/></Style>
+    <Style x:Key="L" TargetType="TextBlock"><Setter Property="Width" Value="150"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style x:Key="V" TargetType="TextBlock"><Setter Property="Width" Value="66"/><Setter Property="TextAlignment" Value="Right"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="DockPanel.Dock" Value="Right"/><Setter Property="Opacity" Value="0.7"/></Style>
+  </Window.Resources>
+  <StackPanel Margin="24,16,24,24">
+    <DockPanel>
+      <Ellipse x:Name="Dot" Width="9" Height="9" Margin="0,2,9,0" Fill="Gray"/>
+      <TextBlock x:Name="Status" Text="Checking" FontSize="15"/>
+    </DockPanel>
+    <TextBlock Style="{StaticResource H}" Text="Sharing"/>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="Mac's Tailscale address"/><TextBox x:Name="Mac"/></DockPanel>
+    <CheckBox Tag="enabled" Content="Share with the Mac"/>
+    <CheckBox Tag="macin" Content="Mac trackpad and keyboard can control this PC"/>
+    <CheckBox Tag="keyboard" Content="Keyboard follows the pointer"/>
+    <CheckBox x:Name="Startup" Content="Start with Windows"/>
+    <TextBlock Style="{StaticResource H}" Text="Sound"/>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="Play sound on"/>
+      <ComboBox x:Name="Audio"><ComboBoxItem Content="Each on its own"/><ComboBoxItem Content="This PC"/><ComboBoxItem Content="The Mac"/><ComboBoxItem Content="Wherever the pointer is"/></ComboBox></DockPanel>
+    <TextBlock Style="{StaticResource H}" Text="Pointer"/>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="PC mouse on the Mac"/><TextBlock Style="{StaticResource V}"/><Slider Tag="speed" Minimum="20" Maximum="120" SmallChange="5" LargeChange="10"/></DockPanel>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="Trackpad on the PC"/><TextBlock Style="{StaticResource V}"/><Slider Tag="revspeed" Minimum="20" Maximum="120" SmallChange="5" LargeChange="10"/></DockPanel>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="Edge resistance"/><TextBlock Style="{StaticResource V}"/><Slider Tag="push" Minimum="10" Maximum="300" SmallChange="10" LargeChange="30"/></DockPanel>
+    <DockPanel><Button x:Name="Demo" DockPanel.Dock="Right" Content="Preview"/><CheckBox Tag="animation" Content="Edge animation"/></DockPanel>
+    <CheckBox Tag="red" Content="Blood red edge"/>
+    <TextBlock Style="{StaticResource H}" Text="Scrolling"/>
+    <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource L}" Text="Scroll speed"/><TextBlock Style="{StaticResource V}"/><Slider Tag="scroll" Minimum="10" Maximum="200" SmallChange="5" LargeChange="20"/></DockPanel>
+    <CheckBox Tag="reverse" Content="Reverse scroll direction on the Mac"/>
+    <TextBlock Style="{StaticResource H}" Text="Keyboard"/>
+    <RadioButton x:Name="WinMods" GroupName="m" Content="Windows habits: Ctrl is ⌘, Alt is ⌥, Win is ⌃"/>
+    <RadioButton x:Name="MacMods" GroupName="m" Content="Mac key order: Ctrl is ⌃, Win is ⌥, Alt is ⌘"/>
+    <TextBlock Margin="0,18,0,0" Opacity="0.7" TextWrapping="Wrap" Text="Ctrl+Alt+M (⌃⌥M on the Mac) brings the mouse and keyboard back at any time."/>
+  </StackPanel>
+</Window>

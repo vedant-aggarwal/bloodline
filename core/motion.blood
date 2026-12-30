@@ -1,0 +1,71 @@
+/// The edge swells as the pointer pushes on it, and melts back once it is through.
+namespace core
+
+@repr(C) @derive(Copy)
+pub struct Motion { pub push_ms: i64, pub k: f64, pub v: f64, pub hold: f64, pub push: f64, pub x: f64, pub aim: f64 }
+
+@export("bl_motion_push")
+pub fn motion_push(mut m: Motion, amount: f64, x: f64, now_ms: i64) {
+    if m.k < 0.02 { m.x = x }
+    m.push = clamp01(amount)
+    m.push_ms = now_ms
+    m.aim = x
+}
+
+@export("bl_motion_cross")
+pub fn motion_cross(mut m: Motion, arriving: bool, x: f64) {
+    if m.k < 0.02 { m.x = x }
+    m.push = 0.0
+    m.aim = x
+    m.hold = if arriving { 0.12 } else { 0.07 }
+}
+
+/// One frame of a spring that never overshoots. False once there is nothing left to show.
+@export("bl_motion_step")
+pub fn motion_step(mut m: Motion, dt: f64, now_ms: i64) -> bool {
+    if now_ms - m.push_ms > 160 { m.push = 0.0 }
+    m.hold -= dt
+    let to = if m.hold > 0.0 { 1.0 } else { ease(m.push) * 0.9 }
+    let w = if to > m.k { 24.0 } else { 11.0 }
+    let d = m.k - to
+    let q = (m.v + w * d) * dt
+    let e = std.f64.exp(0.0 - w * dt)
+    m.k = to + (d + q) * e
+    m.v = (m.v - w * q) * e
+    m.x += (m.aim - m.x) * (1.0 - std.f64.exp(-28.0 * dt))
+    m.push > 0.0 || m.hold > 0.0 || m.k > 0.004
+}
+
+/// Height of the swell `dx` away from its middle, for a swell `full` high.
+@export("bl_motion_height")
+pub fn motion_height(k: f64, full: f64, dx: f64) -> f64 {
+    let width = 66.0 - 10.0 * k
+    full * k * std.f64.exp(0.0 - dx * dx / (width * width))
+}
+
+@export("bl_motion_alpha")
+pub fn motion_alpha(k: f64) -> f64 { ease(k * 1.6) }
+
+/// Draws the swell, rising from the bottom, as premultiplied 0xAARRGGBB.
+@export("bl_motion_draw")
+pub fn motion_draw(k: f64, scale: f64, tint: u32, width: u64, mut px: [u32]) {
+    if width == 0 || px.len() % width != 0 { return }
+    let rows = px.len() / width
+    let strong = 0.52 * motion_alpha(k)
+    let half = width.to_f64() / 2.0
+    let curve_w = (66.0 - 10.0 * k) * scale
+    for x in 0..width {
+        let dx = x.to_f64() + 0.5 - half
+        let top = motion_height(k, 36.0, dx / scale) * scale
+        let slope = 2.0 * dx / (curve_w * curve_w) * top
+        let soft = 1.0 / std.f64.sqrt(1.0 + slope * slope)
+        let a0 = strong * clamp01(top / (2.0 * scale))
+        for y in 0..rows {
+            let up = rows.to_f64() - y.to_f64() - 0.5
+            let a = a0 * clamp01(0.5 + (top - up) * soft)
+            px[y * width + x] = ((a * 255.0 + 0.5).to_u32() << 24) | shade(tint, 16, a) | shade(tint, 8, a) | shade(tint, 0, a)
+        }
+    }
+}
+
+@inline priv fn shade(tint: u32, sh: u32, a: f64) -> u32 { (((tint >> sh) & 0xFF).to_f64() * a + 0.5).to_u32() << sh }

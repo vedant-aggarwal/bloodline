@@ -1,0 +1,221 @@
+/// Keyboards. PC scancodes (extended ones have 0x100 set) to Mac key codes and back, by position,
+/// with the shortcuts people reach for: Ctrl+C is Cmd+C, Alt+Tab still switches apps.
+namespace core
+
+const CMD: u32 = 1
+const SHIFT: u32 = 2
+const OPT: u32 = 4
+const CTRL: u32 = 8
+const CAPS: u32 = 16
+const FN: u32 = 32
+const PAD: u32 = 64
+const NO_KEY: u16 = 0xFFFF
+
+priv const PLAIN: [u8; 89] = [
+    255, 53, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51, 48,
+    12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 36, 255, 0, 1,
+    2, 3, 5, 4, 38, 40, 37, 41, 39, 50, 255, 42, 6, 7, 8, 9,
+    11, 45, 46, 43, 47, 44, 255, 67, 255, 49, 255, 122, 120, 99, 118, 96,
+    97, 98, 100, 101, 109, 255, 255, 89, 91, 92, 78, 86, 87, 88, 69, 83,
+    84, 85, 82, 65, 255, 255, 10, 103, 111,
+]
+
+priv fn mac_code(sc: u16) -> u16 {
+    if sc < 89 {
+        let c = PLAIN[sc.to_u64()]
+        return if c == 255 { NO_KEY } else { c.to_u16() }
+    }
+    match sc {
+        0x11C => 76, 0x135 => 75, 0x147 => 115, 0x148 => 126, 0x149 => 116, 0x14B => 123,
+        0x14D => 124, 0x14F => 119, 0x150 => 125, 0x151 => 121, 0x152 => 114, 0x153 => 117,
+        0x15D => 110, _ => NO_KEY,
+    }
+}
+
+priv fn pc_code(mac: u16) -> u16 {
+    for sc in 1..0x15Eu16 { if mac_code(sc) == mac { return sc } }
+    NO_KEY
+}
+
+/// Arrows, navigation and function keys carry an fn bit on a Mac. Left to macOS, it sticks to the
+/// letters typed after them.
+priv fn own_flags(mac: u16) -> u32 {
+    if mac >= 123 && mac <= 126 { return FN | PAD }
+    match mac {
+        114 | 115 | 116 | 117 | 119 | 121 | 122 | 120 | 99 | 118 | 96 | 97 | 98 | 100 | 101 | 109 | 103 | 111 => FN,
+        _ => if mac >= 65 && mac <= 92 { PAD } else { 0 },
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct Stroke { pub code: u16, pub down: u8, pub again: u8, pub flags: u32 }
+
+@repr(C)
+pub struct Strokes { pub count: u32, pub list: [Stroke; 32] }
+
+priv fn stroke(mut o: Strokes, code: u16, down: bool, again: bool, flags: u32) {
+    if o.count >= 32 { return }
+    let own = if down { own_flags(code) } else { 0 }
+    o.list[o.count.to_u64()] = Stroke { code, down: if down { 1 } else { 0 }, again: if again { 1 } else { 0 }, flags: flags | own }
+    o.count += 1
+}
+
+/// The PC's keyboard typing on the Mac. `held` has one bit per PC key.
+@repr(C)
+pub struct ToMac { pub held: [u32; 16], pub mods: u32, pub caps: u32, pub tab: u32 }
+
+priv fn is_held(k: ToMac, sc: u16) -> bool { (k.held[(sc >> 5).to_u64()] >> (sc & 31).to_u32()) & 1 != 0 }
+priv fn hold(mut k: ToMac, sc: u16, down: bool) {
+    let i = (sc >> 5).to_u64()
+    let bit = 1u32 << (sc & 31).to_u32()
+    k.held[i] = if down { k.held[i] | bit } else { k.held[i] & (bit ^ 0xFFFFFFFF) }
+}
+priv fn either(k: ToMac, sc: u16) -> bool { is_held(k, sc) || is_held(k, sc | 0x100) }
+priv fn mac_flags(k: ToMac) -> u32 { k.mods | (if k.caps != 0 { CAPS } else { 0 }) }
+
+priv fn sync_mac(mut k: ToMac, mac_order: bool, mut o: Strokes) {
+    let plain = mac_order || k.tab != 0
+    let want = 0u32
+    if either(k, 0x2A) || either(k, 0x36) { want |= SHIFT }
+    if either(k, 0x1D) { want |= if plain { CTRL } else { CMD } }
+    if either(k, 0x38) { want |= if plain { CMD } else { OPT } }
+    if either(k, 0x5B) || either(k, 0x5C) { want |= if mac_order { OPT } else { CTRL } }
+    let pairs: [(u32, u16); 4] = [(CMD, 55), (SHIFT, 56), (OPT, 58), (CTRL, 59)]
+    for (bit, code) in pairs {
+        if k.mods & bit != 0 && want & bit == 0 { k.mods &= bit ^ 0xFFFFFFFF; stroke(mut o, code, false, false, mac_flags(k)) }
+    }
+    for (bit, code) in pairs {
+        if k.mods & bit == 0 && want & bit != 0 { k.mods |= bit; stroke(mut o, code, true, false, mac_flags(k)) }
+    }
+}
+
+@export("bl_key_to_mac")
+pub fn key_to_mac(mut k: ToMac, raw: u16, mac_order: bool, mut o: Strokes) {
+    o.count = 0
+    let down = raw & 0x8000 != 0
+    let sc = raw & 0x1FF
+    let again = down && is_held(k, sc)
+    hold(mut k, sc, down)
+    if sc == 0x3A {
+        if down && !again { k.caps ^= 1 }
+        return
+    }
+    let low = sc & 0xFF
+    if low == 0x2A || low == 0x36 || low == 0x1D || low == 0x38 || low == 0x5B || low == 0x5C {
+        if !either(k, 0x1D) && !either(k, 0x38) { k.tab = 0 }
+        if !again { sync_mac(mut k, mac_order, mut o) }
+        return
+    }
+    let code = mac_code(sc)
+    if code == NO_KEY { return }
+    let ctrl = either(k, 0x1D)
+    if !mac_order && sc == 0x0F && down && k.tab == 0 && (ctrl || either(k, 0x38)) {
+        k.tab = 1
+        sync_mac(mut k, mac_order, mut o)
+    }
+    let flags = mac_flags(k)
+    if !mac_order {
+        if sc == 0x147 || sc == 0x14F {
+            // Home and End: the line, or the whole text with Ctrl.
+            flags |= CMD
+            code = if sc == 0x147 { if ctrl { 126 } else { 123 } } else if ctrl { 125 } else { 124 }
+        } else if ctrl && (sc == 0x14B || sc == 0x14D || sc == 0x0E || sc == 0x153) {
+            // Ctrl with an arrow or Backspace: by word.
+            flags = (flags & (CMD ^ 0xFFFFFFFF)) | OPT
+        }
+    }
+    stroke(mut o, code, down, again, flags)
+}
+
+/// Lets go of everything still held. Call until `count` is 0.
+@export("bl_release_mac")
+pub fn release_mac(mut k: ToMac, mut o: Strokes) {
+    o.count = 0
+    for sc in 1..0x200u16 {
+        if o.count >= 24 { return }
+        if is_held(k, sc) {
+            hold(mut k, sc, false)
+            let code = mac_code(sc)
+            if code != NO_KEY { stroke(mut o, code, false, false, 0) }
+        }
+    }
+    k.tab = 0
+    sync_mac(mut k, false, mut o)
+}
+
+@repr(C) @derive(Copy)
+pub struct Codes { pub count: u32, pub list: [u16; 16] }
+
+/// The Mac's keyboard typing on the PC. `held` is the PC key each Mac key went down as.
+@repr(C)
+pub struct ToPc { pub held: [u16; 128], pub mods: u32, pub sent: u32, pub tab_cmd: u32, pub tab_ctrl: u32 }
+
+const PC_CTRL: u32 = 1
+const PC_SHIFT: u32 = 2
+const PC_ALT: u32 = 4
+const PC_WIN: u32 = 8
+
+priv fn code_out(mut o: Codes, c: u16) {
+    if o.count >= 16 { return }
+    o.list[o.count.to_u64()] = c
+    o.count += 1
+}
+
+/// Presses before it releases: a lone tap of Alt or Win would open a menu.
+priv fn sync_pc(mut k: ToPc, want: u32, mut o: Codes) {
+    let pairs: [(u32, u16); 4] = [(PC_CTRL, 0x1D), (PC_SHIFT, 0x2A), (PC_ALT, 0x38), (PC_WIN, 0x15B)]
+    for (bit, c) in pairs { if want & bit != 0 && k.sent & bit == 0 { code_out(mut o, c | 0x8000) } }
+    for (bit, c) in pairs { if want & bit == 0 && k.sent & bit != 0 { code_out(mut o, c) } }
+    k.sent = want
+}
+
+priv fn pc_mods(k: ToPc, mac_order: bool) -> u32 {
+    let w = 0u32
+    if k.mods & SHIFT != 0 { w |= PC_SHIFT }
+    if k.mods & CMD != 0 { w |= if mac_order || k.tab_cmd != 0 { PC_ALT } else { PC_CTRL } }
+    if k.mods & OPT != 0 { w |= if mac_order { PC_WIN } else { PC_ALT } }
+    if k.mods & CTRL != 0 { w |= if mac_order || k.tab_ctrl != 0 { PC_CTRL } else { PC_WIN } }
+    w
+}
+
+@export("bl_mods_to_pc")
+pub fn mods_to_pc(mut k: ToPc, mods: u32, mac_order: bool, mut o: Codes) {
+    o.count = 0
+    k.mods = mods
+    if mods & CMD == 0 { k.tab_cmd = 0 }
+    if mods & CTRL == 0 { k.tab_ctrl = 0 }
+    let want = pc_mods(k, mac_order)
+    sync_pc(mut k, want, mut o)
+}
+
+@export("bl_key_to_pc")
+pub fn key_to_pc(mut k: ToPc, mac: u16, down: bool, mac_order: bool, mut o: Codes) {
+    o.count = 0
+    if mac >= 128 { return }
+    let i = mac.to_u64()
+    if !down {
+        if k.held[i] != 0 { code_out(mut o, k.held[i]) }
+        k.held[i] = 0
+        return
+    }
+    let sc = pc_code(mac)
+    if sc == NO_KEY { return }
+    if !mac_order && mac == 48 {
+        if k.mods & CMD != 0 { k.tab_cmd = 1 } else if k.mods & CTRL != 0 { k.tab_ctrl = 1 }
+    }
+    let want = pc_mods(k, mac_order)
+    if !mac_order {
+        let side = mac == 123 || mac == 124
+        if k.mods & CMD != 0 && side {
+            want &= PC_CTRL ^ 0xFFFFFFFF
+            sc = if mac == 123 { 0x147 } else { 0x14F }
+        } else if k.mods & CMD != 0 && (mac == 125 || mac == 126) {
+            sc = if mac == 126 { 0x147 } else { 0x14F }
+        } else if k.mods & OPT != 0 && (side || mac == 51 || mac == 117) {
+            want = (want & (PC_ALT ^ 0xFFFFFFFF)) | PC_CTRL
+        }
+    }
+    sync_pc(mut k, want, mut o)
+    k.held[i] = sc
+    code_out(mut o, sc | 0x8000)
+}

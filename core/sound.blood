@@ -1,0 +1,168 @@
+/// Sound, 48 kHz stereo in 5 ms packets. Each packet goes out twice, 15 ms apart. The receiver
+/// keeps a short buffer and bends its speed by up to 0.4 % so two sound cards never drift apart.
+namespace core
+
+pub const FRAMES: u64 = 240
+pub const RING: u64 = 96000
+pub const SOUND_BYTES: u64 = 988
+pub const SOUND_MAGIC: u32 = 0x3141534D
+
+@repr(C)
+pub struct Jitter {
+    pub at_ms: i64, pub clean: u64
+    pub frac: f64, pub target: f64, pub level: f64, pub gain: f64
+    pub write: u32, pub read: u32, pub stream: u32, pub gaps: u32
+    pub playing: u32, pub under: u32, pub peak: u32, pub started: u32
+}
+
+@overflow(wrap) priv fn plus(a: u32, n: u64) -> u32 { a + n.to_u32() }
+priv fn slot(pos: u32) -> u64 { (pos.to_u64() % RING) * 2 }
+
+/// Takes one packet. `ring` is `RING * 2` samples, kept by the caller next to `j`.
+@export("bl_sound_in")
+pub fn sound_in(mut j: Jitter, mut ring: [i16], b: [u8], now_ms: i64) -> bool {
+    if b.len() != SOUND_BYTES || ring.len() != RING * 2 || get32(b, 0) != SOUND_MAGIC || get32(b, 4) != 1 { return false }
+    let pos = get32(b, 8)
+    let stream = get32(b, 16)
+    let same = j.started != 0 && stream == j.stream
+    if j.started != 0 && !same && ahead(stream, j.stream) < 0 && now_ms - j.at_ms < 1000 { return false }
+    let jump = ahead(pos, j.write)
+    if !same || jump > 48000 || jump < -48000 {
+        std.slice.fill(mut ring, 0)
+        j.playing = 0
+        j.under = 0
+        j.stream = stream
+        j.read = pos
+        j.write = pos
+        j.started = 1
+        if j.target < 1920.0 { j.target = 2880.0 }
+    }
+    if j.under != 0 && ahead(pos, j.write) >= 0 {
+        // A real gap, not a pause: keep a little more in hand from now on.
+        if get32(b, 12) == 0 {
+            j.gaps = bump(j.gaps)
+            j.target = std.f64.min(j.target + 960.0, 9600.0)
+        }
+        j.under = 0
+    }
+    j.at_ms = now_ms
+    if ahead(pos, j.read) < 0 { return true }
+    for i in 0..FRAMES {
+        let k = slot(plus(pos, i))
+        let l = std.bytes.load_i16_le(b, 28 + i * 4)
+        ring[k] = l
+        ring[k + 1] = std.bytes.load_i16_le(b, 30 + i * 4)
+        let loud = if l < 0 { 0 - l.to_i32() } else { l.to_i32() }
+        if loud.to_u32() > j.peak { j.peak = loud.to_u32() }
+    }
+    let end = plus(pos, FRAMES)
+    if ahead(end, j.write) > 0 { j.write = end }
+    true
+}
+
+/// Fills `out` with stereo samples from -1 to 1. Safe to call from a sound callback: no allocation.
+@export("bl_sound_out")
+pub fn sound_out(mut j: Jitter, mut ring: [i16], mut out: [f32]) {
+    std.slice.fill(mut out, 0.0)
+    if ring.len() != RING * 2 || j.started == 0 { return }
+    let have = ahead(j.write, j.read)
+    if j.playing == 0 {
+        if have.to_f64() < j.target { return }
+        j.playing = 1
+        j.level = have.to_f64()
+        j.gain = 0.0
+        j.frac = 0.0
+    }
+    if have.to_f64() > j.target + 14400.0 {
+        j.read = plus(j.read, (have.to_f64() - j.target).to_u64())
+        have = ahead(j.write, j.read)
+        j.level = j.target
+        j.gain = 0.0
+    }
+    j.level += (have.to_f64() - j.level) * 0.02
+    let bend = (j.level - j.target) / j.target * 0.01
+    let step = 1.0 + std.f64.max(-0.004, std.f64.min(bend, 0.004))
+    let n = out.len() / 2
+    for i in 0..n {
+        let left = ahead(j.write, j.read)
+        if left < 4 {
+            j.playing = 0
+            j.under = 1
+            j.clean = 0
+            return
+        }
+        j.gain = clamp01(j.gain + (if left < 200 { -1.0 / 180.0 } else { 1.0 / 240.0 }))
+        let i0 = slot(plus(j.read, RING - 1))
+        let i1 = slot(j.read)
+        let i2 = slot(plus(j.read, 1))
+        let i3 = slot(plus(j.read, 2))
+        for c in 0..2u64 {
+            let v = curve(ring[i0 + c].to_f64(), ring[i1 + c].to_f64(), ring[i2 + c].to_f64(), ring[i3 + c].to_f64(), j.frac)
+            out[i * 2 + c] = (v * j.gain / 32768.0).to_f32()
+        }
+        j.frac += step
+        while j.frac >= 1.0 {
+            j.frac -= 1.0
+            let old = slot(plus(j.read, RING - 2))
+            ring[old] = 0
+            ring[old + 1] = 0
+            j.read = bump(j.read)
+        }
+    }
+    j.clean += n
+    if j.clean > 48000 * 30 {
+        j.clean = 0
+        if j.target > 1920.0 { j.target -= 240.0 }
+    }
+}
+
+/// A smooth curve through four samples, `t` of the way from `b` to `c`.
+@inline priv fn curve(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+@repr(C) @derive(Copy)
+pub struct Packer { pub quiet: u64, pub pos: u32, pub id: u32, pub fill: u32, pub fresh: u32 }
+
+/// Packs samples from `pcm`, starting at frame `used`, which it moves on. `store` holds the last
+/// four packets. Returns the packet that is ready (send it, and the one after it in the circle if
+/// that starts with the magic number), -1 when `pcm` is used up, or -2 for a packet of long silence.
+@export("bl_sound_pack")
+pub fn sound_pack(mut p: Packer, mut store: [u8], pcm: [i16], mut used: u64) -> i32 {
+    if store.len() != SOUND_BYTES * 4 { return -1 }
+    while used * 2 + 1 < pcm.len() {
+        let which = (p.pos.to_u64() / FRAMES) % 4
+        let base = which * SOUND_BYTES
+        let l = pcm[used * 2]
+        let r = pcm[used * 2 + 1]
+        used += 1
+        let at = base + 28 + p.fill.to_u64() * 4
+        put16(mut store, at, l.to_u16())
+        put16(mut store, at + 2, r.to_u16())
+        if l != 0 || r != 0 {
+            if p.quiet > 96000 { p.fresh = 40 }
+            p.quiet = 0
+        } else { p.quiet += 1 }
+        p.fill += 1
+        if p.fill.to_u64() == FRAMES {
+            put32(mut store, base, SOUND_MAGIC)
+            put32(mut store, base + 4, 1)
+            put32(mut store, base + 8, p.pos)
+            put32(mut store, base + 12, if p.fresh > 0 { 1 } else { 0 })
+            put32(mut store, base + 16, p.id)
+            put32(mut store, base + 20, 0)
+            put32(mut store, base + 24, 0)
+            if p.fresh > 0 { p.fresh -= 1 }
+            p.fill = 0
+            p.pos = plus(p.pos, FRAMES)
+            return if p.quiet > 96000 { -2 } else { which.to_i32() }
+        }
+    }
+    -1
+}
+
+/// Where sound plays: 0 each machine its own, 1 the PC, 2 the Mac. Mode 3 follows the pointer.
+@export("bl_sound_side")
+pub fn sound_side(enabled: bool, mode: u32, pointer_side: u32, peer_age_ms: i64) -> u32 {
+    if !enabled || peer_age_ms > 2000 { 0 } else if mode == 3 { pointer_side } else if mode < 3 { mode } else { 0 }
+}

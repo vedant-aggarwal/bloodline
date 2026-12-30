@@ -1,0 +1,6 @@
+build/
+windows/settings/bin/
+windows/settings/obj/
+*.log
+settings.ini
+.DS_Store

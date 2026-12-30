@@ -1,0 +1,25 @@
+/// Bloodline's brain. Everything that decides something lives here, the same code on both
+/// machines. The Windows and Mac shells only pass input in and do what comes out.
+namespace core
+
+/// Little-endian writes into a fixed packet buffer.
+priv fn put32(mut out: [u8], at: u64, v: u32) {
+    out[at] = (v & 0xFF).to_u8()
+    out[at + 1] = ((v >> 8) & 0xFF).to_u8()
+    out[at + 2] = ((v >> 16) & 0xFF).to_u8()
+    out[at + 3] = ((v >> 24) & 0xFF).to_u8()
+}
+priv fn put16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v & 0xFF).to_u8()
+    out[at + 1] = ((v >> 8) & 0xFF).to_u8()
+}
+priv fn get32(b: [u8], at: u64) -> u32 { std.bytes.load_u32_le(b, at) }
+priv fn get16(b: [u8], at: u64) -> u16 { std.bytes.load_u16_le(b, at) }
+
+/// `a - b` for counters that wrap around.
+@overflow(wrap) priv fn ahead(a: u32, b: u32) -> i32 { (a - b).to_i32() }
+@overflow(wrap) priv fn bump(a: u32) -> u32 { a + 1 }
+@overflow(wrap) priv fn add32(a: i32, b: i32) -> i32 { a + b }
+@overflow(wrap) priv fn sub32(a: i32, b: i32) -> i32 { a - b }
+priv fn clamp01(x: f64) -> f64 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+priv fn ease(x: f64) -> f64 { let c = clamp01(x); c * c * (3.0 - 2.0 * c) }
