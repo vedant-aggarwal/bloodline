@@ -208,10 +208,13 @@ final class Sound: NSObject, NSMenuDelegate {
   func showIcon() {
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength); item.autosaveName = "Bloodline"
     let m = NSMenu(); m.autoenablesItems = false; m.delegate = self; item.menu = m; icon()
-    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.icon() }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {      // a crowded menu bar hides icons without a word
-      let w = self.item.button?.window
-      print("menu bar icon at \(Int(w?.frame.minX ?? -1)), \(w?.occlusionState.contains(.visible) == true ? "visible" : "hidden")")
+    var was = ""
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+      self.icon()
+      // The menu bar hides icons without a word, and may bring them back later. The window's place tells which.
+      let f = self.item.button?.window?.frame ?? .zero
+      let now = f.minX > 0 && f.height > 0 ? "menu bar icon at \(Int(f.minX)), \(Int(f.width)) wide" : "menu bar icon hidden"
+      if now != was { was = now; print(now) }
     }
   }
   func start() {
